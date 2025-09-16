@@ -1,0 +1,538 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
+<title>Motion PWA Desktop Pro — Offline + Live</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<style>
+:root{--bg:#0b0b0f;--card:#13131a;--muted:#8da1c0;--line:#232336;--accent:#9bd3ff;--ok:#6be6a6;--warn:#ffd36b;--err:#ff7f7f}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:#eaeaea;font-family:system-ui,Segoe UI,Roboto,Arial,sans-serif}
+header{padding:14px 16px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,#12121a 0%,#0b0b0f 100%)}
+h1{margin:0;font-size:18px}
+main{padding:12px;display:grid;gap:12px;grid-template-columns:1fr}
+@media(min-width:1200px){main{grid-template-columns:1.3fr .7fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.card h2{margin:0;padding:10px 12px;border-bottom:1px solid var(--line);font-size:15px;color:#d7e1f2}
+.card .body{padding:10px 12px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.stack{display:flex;flex-direction:column;gap:8px}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+#stage{position:relative;min-height:280px;background:#0a0a12;border-radius:12px;border:1px dashed #2a2a3a;overflow:hidden}
+#video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;display:none}
+canvas{width:100%;height:auto;max-height:75vh;background:#000;border-radius:8px}
+#overlay{position:absolute;inset:0;pointer-events:none}
+#hud{position:absolute;left:8px;bottom:8px;display:flex;gap:8px;flex-wrap:wrap}
+.badge{background:rgba(0,0,0,.55);padding:6px 8px;border-radius:999px;border:1px solid #334;backdrop-filter:blur(6px);font-size:12px}
+small.hint{color:var(--muted);font-size:12px}
+button,input,select{font:inherit;color:#eaeaea;background:#10131c;border:1px solid #2a2a3a;border-radius:10px;padding:8px 10px}
+button.primary{background:#1a2738;border-color:#28405e}
+button.warn{background:#3a2a12;border-color:#7a5a18;color:#ffdca1}
+.kpi{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.kpi div{background:#0f1422;border:1px solid #22314a;border-radius:10px;padding:6px 8px}
+.zone{position:absolute;border:2px dashed rgba(155,211,255,.9);background:rgba(155,211,255,.08);pointer-events:none}
+footer{padding:10px 12px;color:#9cafcc;font-size:12px;border-top:1px solid var(--line)}
+hr.sep{border:none;border-top:1px dashed #2a2a3a;margin:8px 0}
+#log{font:12px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;background:#0f111a;border:1px solid #2a2a3a;border-radius:12px;padding:10px;max-height:35vh;overflow:auto;display:none}
+</style>
+</head>
+<body>
+<header><h1>Motion PWA Desktop Pro — Offline + Live</h1></header>
+<main>
+  <section class="card">
+    <h2>Visual</h2>
+    <div class="body stack">
+      <div id="stage">
+        <video id="video" playsinline muted></video>
+        <canvas id="view"></canvas>
+        <canvas id="heat" style="display:none"></canvas>
+        <canvas id="overlay"></canvas>
+        <div id="hud">
+          <span class="badge" id="modeBd">Modo: —</span>
+          <span class="badge" id="fpsBd">0 FPS</span>
+          <span class="badge" id="areaBd">Área: 0%</span>
+          <span class="badge" id="centBd">Centro: —</span>
+          <span class="badge" id="secureBd">HTTPS: ?</span>
+        </div>
+      </div>
+      <div class="kpi">
+        <div>Anchors: <span id="ancCount">0</span></div>
+        <div>Downscale: <span id="outScale">2×</span></div>
+        <div>Z-thresh: <span id="outZ">3.5</span></div>
+        <div>Abs min: <span id="outAbs">8</span></div>
+      </div>
+    </div>
+  </section>
+
+  <aside class="card">
+    <h2>Controles</h2>
+    <div class="body stack">
+      <div class="row">
+        <label>Cámara:
+          <select id="camSel"></select>
+        </label>
+        <label>Resolución:
+          <select id="resSel">
+            <option value="1280x720">1280×720</option>
+            <option value="1920x1080">1920×1080</option>
+            <option value="640x480">640×480</option>
+            <option value="auto" selected>Auto</option>
+          </select>
+        </label>
+        <button id="liveBtn" class="primary">Iniciar</button>
+        <button id="stopBtn">Detener</button>
+        <button id="refreshCams">Actualizar cámaras</button>
+      </div>
+
+      <div class="row">
+        <input id="file" type="file" accept="video/*"/>
+        <button id="testBtn">Animación de prueba</button>
+        <button id="toggleLog">Debug</button>
+        <button id="swUpdate">SW Update</button>
+        <button id="swClear">SW Clear</button>
+      </div>
+
+      <div class="grid">
+        <label class="stack"><span>Resolución interna (downscale)</span><input id="scale" type="range" min="1" max="4" step="1" value="2"></label>
+        <label class="stack"><span>Z-threshold (sigma)</span><input id="zth" type="range" min="1.0" max="8.0" step="0.1" value="3.5"></label>
+        <label class="stack"><span>Abs. mínimo (luma)</span><input id="absmin" type="range" min="0" max="32" step="1" value="8"></label>
+        <label class="stack"><span>EMA fondo (alpha)</span><input id="alpha" type="range" min="0.01" max="0.3" step="0.01" value="0.05"></label>
+        <label class="stack"><span>EMA var (beta)</span><input id="beta" type="range" min="0.01" max="0.5" step="0.01" value="0.05"></label>
+        <label class="stack"><span>Decaimiento heatmap</span><input id="hdecay" type="range" min="0" max="0.2" step="0.01" value="0.02"></label>
+        <label class="stack"><span>FPS objetivo</span><input id="fps" type="range" min="10" max="60" step="1" value="30"></label>
+        <label class="stack"><span>Morfología (iteraciones)</span><input id="morph" type="range" min="0" max="2" step="1" value="1"></label>
+      </div>
+
+      <div class="row">
+        <button id="toggleHeat" class="primary">Mostrar Heatmap</button>
+        <button id="resetHeat">Reset Heatmap</button>
+      </div>
+
+      <div class="row">
+        <button id="addAnchor" class="primary">Añadir Anchor</button>
+        <button id="clearAnchors">Borrar Anchors</button>
+        <small class="hint">Click en la imagen para colocar anchor. Cada anchor reporta (dx,dy).</small>
+      </div>
+
+      <div class="row">
+        <button id="addZone" class="primary">Añadir Zona</button>
+        <button id="clearZones">Borrar Zonas</button>
+        <small class="hint">Zonas rectangulares con umbral propio (arrastrables).</small>
+      </div>
+
+      <div class="row">
+        <button id="calib" class="warn">Auto-Calibrar (2 s)</button>
+        <button id="presetPro" class="primary">Preset Pro</button>
+      </div>
+
+      <div class="row">
+        <button id="exportCSV" class="primary">Exportar CSV</button>
+        <button id="exportJSON">Exportar JSON</button>
+        <button id="exportPNG">Exportar Heatmap</button>
+      </div>
+      <small class="hint">
+        Requiere HTTPS para usar cámara. En escritorio puedes elegir dispositivo y resolución.
+      </small>
+    </div>
+  </aside>
+
+  <section class="card">
+    <h2>Log</h2>
+    <div class="body"><div id="log"></div></div>
+  </section>
+</main>
+<footer>Todo ocurre local en tu dispositivo. No se sube nada a servidores.</footer>
+
+<script>
+/* ===== SW y entorno ===== */
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("./service-worker.js"));
+}
+const secure = window.isSecureContext;
+const secureBd = document.getElementById("secureBd");
+secureBd.textContent = "HTTPS: " + (secure? "sí":"NO");
+
+/* ===== DOM ===== */
+const V = document.getElementById("video");
+const Cv = document.getElementById("view");
+const Ch = document.getElementById("heat");
+const Co = document.getElementById("overlay");
+const ctx = Cv.getContext("2d");
+const htx = Ch.getContext("2d");
+const otx = Co.getContext("2d");
+const L = (m)=>{ const el=document.getElementById('log'); el.textContent += m+"\n"; el.scrollTop=el.scrollHeight; };
+const $ = (id)=>document.getElementById(id);
+const modeBd = $("modeBd"), fpsBd = $("fpsBd"), areaBd=$("areaBd"), centBd=$("centBd");
+const outScale=$("outScale"), outZ=$("outZ"), outAbs=$("outAbs");
+
+const UI = {
+  camSel:$("camSel"), resSel:$("resSel"),
+  liveBtn:$("liveBtn"), stopBtn:$("stopBtn"), refreshCams:$("refreshCams"),
+  file:$("file"), test:$("testBtn"),
+  scale:$("scale"), zth:$("zth"), absmin:$("absmin"),
+  alpha:$("alpha"), beta:$("beta"), hdecay:$("hdecay"),
+  fps:$("fps"), morph:$("morph"),
+  toggleHeat:$("toggleHeat"), resetHeat:$("resetHeat"),
+  addAnchor:$("addAnchor"), clearAnchors:$("clearAnchors"),
+  addZone:$("addZone"), clearZones:$("clearZones"),
+  calib:$("calib"), presetPro:$("presetPro"),
+  exportCSV:$("exportCSV"), exportJSON:$("exportJSON"), exportPNG:$("exportPNG"),
+  toggleLog:$("toggleLog"), swUpdate:$("swUpdate"), swClear:$("swClear")
+};
+
+/* ===== Estado ===== */
+let running=false, useHeat=false, lastStamp=performance.now(), lastProc=0;
+let targetFPS=30;
+let sc=2, zT=3.5, absMin=8, alpha=0.05, beta=0.05, hDecay=0.02, morphIt=1;
+let W=0,H=0, BW=0,BH=0;
+
+let bg=null, varr=null, lastY=null; // Float32Array
+let heatImg=null; // ImageData
+let motionSeries=[];
+let anchors=[]; // {x,y,r, dx,dy}
+let wantAnchor=false;
+let zones=[]; // {x,y,w,h, zth, absmin, id}
+let draggingZone=null, dragOffset=[0,0];
+let lastYFrame=null, lastFrameDiff=0;
+
+/* ===== Helpers ===== */
+function setSizes(w,h){
+  Cv.width=w; Cv.height=h; Co.width=w; Co.height=h; Ch.width=w; Ch.height=h;
+  W=w; H=h;
+  BW = Math.floor(W/sc); BH = Math.floor(H/sc);
+  bg = new Float32Array(BW*BH);
+  varr = new Float32Array(BW*BH).fill(50);
+  lastY = new Float32Array(BW*BH);
+  heatImg = htx.createImageData(W,H);
+  for(let i=0;i<heatImg.data.length;i+=4){ heatImg.data[i+3]=255; }
+}
+function syncLabels(){
+  outScale.textContent = sc+"×"; outZ.textContent = zT; outAbs.textContent = absMin;
+}
+function toGray(data){ const out=new Float32Array(BW*BH); for(let i=0,j=0;i<data.length;i+=4,j++){ out[j]=data[i]*0.2126 + data[i+1]*0.7152 + data[i+2]*0.0722; } return out; }
+function morph(mask, w,h, it){
+  if(it<=0) return mask;
+  const tmp = new Uint8Array(mask.length);
+  for(let k=0;k<it;k++){
+    tmp.fill(0);
+    for(let y=1;y<h-1;y++){
+      for(let x=1;x<w-1;x++){
+        let v=0;
+        for(let yy=-1;yy<=1;yy++) for(let xx=-1;xx<=1;xx++) v |= mask[(y+yy)*w + (x+xx)];
+        tmp[y*w+x]=v;
+      }
+    }
+    mask.fill(1);
+    for(let y=1;y<h-1;y++){
+      for(let x=1;x<w-1;x++){
+        let v=1;
+        for(let yy=-1;yy<=1;yy++) for(let xx=-1;xx<=1;xx++) v &= tmp[(y+yy)*w + (x+xx)];
+        mask[y*w+x]=v;
+      }
+    }
+  }
+  return mask;
+}
+function decayHeat(){
+  const d = heatImg.data;
+  for(let i=0;i<d.length;i+=4){
+    d[i] = Math.max(0, d[i] - hDecay*255);
+    d[i+1] = Math.max(0, d[i+1] - hDecay*85);
+    d[i+2] = Math.max(0, d[i+2] - hDecay*85);
+  }
+}
+function addHeatFromMask(mask){
+  const d = heatImg.data;
+  for(let y=0;y<H;y++){
+    for(let x=0;x<W;x++){
+      const bx = Math.floor(x/sc), by = Math.floor(y/sc);
+      const idx = by*BW+bx;
+      if(mask[idx]){
+        const i=(y*W+x)*4;
+        d[i] = Math.min(255, d[i] + 8);
+        d[i+1] = Math.min(255, d[i+1] + 2);
+        d[i+2] = Math.min(255, d[i+2] + 2);
+      }
+    }
+  }
+}
+function drawHUD(maskInfo){
+  const {areaPct, cx, cy} = maskInfo;
+  areaBd.textContent = "Área: " + (areaPct*100).toFixed(1) + "%";
+  centBd.textContent = isFinite(cx)? ("Centro: " + Math.round(cx)+","+Math.round(cy)) : "Centro: —";
+  otx.clearRect(0,0,Co.width,Co.height);
+  anchors.forEach(a=>{
+    otx.beginPath(); otx.arc(a.x,a.y,14,0,Math.PI*2); otx.strokeStyle="#9bd3ff"; otx.lineWidth=2; otx.stroke();
+    otx.beginPath(); otx.moveTo(a.x, a.y); otx.lineTo(a.x + a.dx*sc, a.y + a.dy*sc);
+    otx.strokeStyle="#6be6a6"; otx.stroke();
+  });
+  zones.forEach(z=>{
+    otx.strokeStyle="rgba(155,211,255,.9)"; otx.setLineDash([6,5]); otx.lineWidth=2;
+    otx.strokeRect(z.x, z.y, z.w, z.h); otx.setLineDash([]);
+  });
+}
+function computeMask(gY){
+  const mask = new Uint8Array(BW*BH);
+  for(let i=0;i<gY.length;i++){
+    const y=gY[i], mu=bg[i], v=varr[i];
+    const diff = Math.abs(y - mu); lastFrameDiff = diff;
+    let active;
+    // default thresholds
+    const z = diff / Math.sqrt(v + 1e-3);
+    active = (z > zT) && (diff > absMin);
+    // zones override
+    if(zones.length){
+      const x = (i % BW), yb = Math.floor(i/BW);
+      const X = x*sc, Y = yb*sc;
+      for(const zc of zones){
+        if(X>=zc.x && X<zc.x+zc.w && Y>=zc.y && Y<zc.y+zc.h){
+          const zth = zc.zth ?? zT, amin = zc.absmin ?? absMin;
+          active = ( (diff>amin) && ( (diff/Math.sqrt(v+1e-3)) > zth ) );
+          break;
+        }
+      }
+    }
+    mask[i] = active ? 1 : 0;
+    // update bg model
+    const newMu = (1-alpha)*mu + alpha*y;
+    const dev = y - newMu;
+    const newVar = (1-beta)*v + beta*(dev*dev);
+    bg[i]=newMu; varr[i]=newVar;
+  }
+  morph(mask, BW, BH, morphIt);
+  let area=0,sumx=0,sumy=0;
+  for(let i=0;i<mask.length;i++){
+    if(mask[i]){ area++; const x=(i%BW), y=Math.floor(i/BW); sumx+=x; sumy+=y; }
+  }
+  const areaPct = area / (BW*BH);
+  const cx = area ? (sumx/area)*sc : NaN;
+  const cy = area ? (sumy/area)*sc : NaN;
+  return {mask, areaPct, cx, cy};
+}
+function anchorVector(gY, prevY, ax, ay){
+  const r=6, sr=3; const bx=Math.round(ax/sc), by=Math.round(ay/sc);
+  let bestDX=0,bestDY=0,bestScore=1e18;
+  for(let dy=-sr; dy<=sr; dy++){
+    for(let dx=-sr; dx<=sr; dx++){
+      let s=0,cnt=0;
+      for(let yy=-r; yy<=r; yy++){
+        for(let xx=-r; xx<=r; xx++){
+          const x1=bx+xx, y1=by+yy, x0=x1-dx, y0=y1-dy;
+          if(x1<0||x1>=BW||y1<0||y1>=BH||x0<0||x0>=BW||y0<0||y0>=BH) continue;
+          const i1=y1*BW+x1, i0=y0*BW+x0;
+          s += Math.abs(gY[i1]-prevY[i0]); cnt++;
+        }
+      }
+      if(cnt>50 && s<bestScore){ bestScore=s; bestDX=dx; bestDY=dy; }
+    }
+  }
+  return [bestDX, bestDY];
+}
+function drawFrame(){
+  ctx.drawImage(V,0,0,W,H);
+  if(useHeat){ htx.putImageData(heatImg,0,0); ctx.globalAlpha=0.6; ctx.drawImage(Ch,0,0); ctx.globalAlpha=1; }
+}
+
+/* ===== Interacción ===== */
+document.getElementById("toggleLog").onclick = ()=>{
+  const el=document.getElementById("log"); el.style.display = (el.style.display==="none"||!el.style.display) ? "block":"none";
+};
+UI.swUpdate.onclick = async ()=>{
+  if (!navigator.serviceWorker) return;
+  const reg = await navigator.serviceWorker.getRegistration();
+  if (reg && reg.waiting) { reg.waiting.postMessage("skipWaiting"); L("skipWaiting enviado"); location.reload(); }
+  else { L("No hay SW en espera; recarga manual."); }
+};
+UI.swClear.onclick = async ()=>{
+  if (navigator.serviceWorker && navigator.serviceWorker.controller) navigator.serviceWorker.controller.postMessage("clearCaches");
+  if (window.caches) { const keys=await caches.keys(); for(const k of keys) await caches.delete(k); L("Caches borrados."); }
+};
+
+/* ===== Cámara: listado y arranque ===== */
+async function listCams(){
+  try{
+    const devs = await navigator.mediaDevices.enumerateDevices();
+    const cams = devs.filter(d=>d.kind==="videoinput");
+    UI.camSel.innerHTML = "";
+    cams.forEach((d,i)=>{
+      const opt=document.createElement("option");
+      opt.value = d.deviceId;
+      opt.textContent = d.label || ("Cámara " + (i+1));
+      UI.camSel.appendChild(opt);
+    });
+    if(!cams.length){ L("No hay cámaras detectadas."); }
+  }catch(e){ L("enumerateDevices error: "+e.name+" - "+e.message); }
+}
+UI.refreshCams.onclick = listCams;
+
+async function startLive(){
+  stopAll(); modeBd.textContent="Iniciando...";
+  try{
+    const sel = UI.camSel.value;
+    const res = UI.resSel.value;
+    let width, height;
+    if(res!=="auto"){ const [w,h]=res.split("x"); width={ideal:parseInt(w,10)}; height={ideal:parseInt(h,10)}; }
+    const constraints = { audio:false, video: sel ? {deviceId:{exact:sel}, width, height} : {width, height} };
+    L("GUM constraints: "+JSON.stringify(constraints));
+    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+    V.srcObject=stream;
+    await new Promise(res=>{ const onM=()=>{V.removeEventListener("loadedmetadata", onM); res();}; V.addEventListener("loadedmetadata", onM); });
+    await V.play();
+    const w=V.videoWidth||1280, h=V.videoHeight||720; setSizes(w,h);
+    V.style.display="block";
+    running=true; lastYFrame=null; loop();
+    modeBd.textContent="Modo: Cámara";
+    L("Cámara OK "+W+"x"+H);
+  }catch(e){
+    L("Error cámara: "+e.name+" - "+e.message);
+    if(!secure) L("Pista: requiere HTTPS");
+  }
+}
+UI.liveBtn.onclick = startLive;
+
+/* ===== Archivo de video ===== */
+UI.file.addEventListener("change", async (ev)=>{
+  stopAll(); const f=ev.target.files?.[0]; if(!f) return;
+  const url=URL.createObjectURL(f); V.src=url; await V.play();
+  setSizes(V.videoWidth||1280,V.videoHeight||720);
+  modeBd.textContent="Modo: Archivo"; running=true; loop();
+});
+
+/* ===== Stop y prueba ===== */
+function stopAll(){
+  running=false;
+  if(V.srcObject){ V.srcObject.getTracks().forEach(t=>t.stop()); V.srcObject=null; }
+  V.removeAttribute("src"); V.load();
+}
+UI.stopBtn.onclick = stopAll;
+
+UI.test.onclick = ()=>{
+  running=false;
+  let t=0; const draw=()=>{
+    if(running) return;
+    const W=Cv.width, H=Cv.height;
+    for(let y=0;y<H;y++){
+      for(let x=0;x<W;x++){
+        const r=(x+t)%256, g=(y*2)%256, b=((x+y+t*2)%256);
+        ctx.fillStyle=`rgb(${r},${g},${b})`; ctx.fillRect(x,y,1,1);
+      }
+    }
+    ctx.fillStyle="#fff"; ctx.fillRect(10,10,260,24);
+    ctx.fillStyle="#000"; ctx.fillText("Patrón de prueba", 16, 27);
+    t=(t+1)%256; requestAnimationFrame(draw);
+  }; draw();
+};
+
+/* ===== Clicks en overlay ===== */
+function addAnchorAt(x,y){ anchors.push({x,y,r:18,dx:0,dy:0}); document.getElementById("ancCount").textContent=anchors.length; }
+Co.addEventListener("click",(ev)=>{
+  if(!wantAnchor) return;
+  const r=Co.getBoundingClientRect(); const x=ev.clientX-r.left; const y=ev.clientY-r.top;
+  addAnchorAt(x,y); wantAnchor=false;
+});
+
+Co.addEventListener("pointerdown",(ev)=>{
+  const r=Co.getBoundingClientRect(); const x=ev.clientX-r.left; const y=ev.clientY-r.top;
+  for(const z of zones){
+    if(x>=z.x && y>=z.y && x<=z.x+z.w && y<=z.y+z.h){
+      draggingZone=z; dragOffset=[x-z.x, y-z.y]; return;
+    }
+  }
+});
+Co.addEventListener("pointermove",(ev)=>{
+  if(!draggingZone) return;
+  const r=Co.getBoundingClientRect(); const x=ev.clientX-r.left; const y=ev.clientY-r.top;
+  draggingZone.x = Math.max(0, Math.min(W-draggingZone.w, x-dragOffset[0]));
+  draggingZone.y = Math.max(0, Math.min(H-draggingZone.h, y-dragOffset[1]));
+});
+Co.addEventListener("pointerup",()=>draggingZone=null);
+
+/* ===== Bindings UI de análisis ===== */
+["scale","zth","absmin","alpha","beta","hdecay","fps","morph"].forEach(id=>UI[id].addEventListener("input",()=>{
+  sc = parseInt(UI.scale.value,10); zT = parseFloat(UI.zth.value); absMin = parseInt(UI.absmin.value,10);
+  alpha = parseFloat(UI.alpha.value); beta = parseFloat(UI.beta.value);
+  hDecay = parseFloat(UI.hdecay.value); targetFPS = parseInt(UI.fps.value,10); morphIt = parseInt(UI.morph.value,10);
+  syncLabels();
+}));
+document.getElementById("toggleHeat").addEventListener("click", ()=>{ useHeat=!useHeat; UI.toggleHeat.textContent=useHeat?"Ocultar Heatmap":"Mostrar Heatmap"; });
+document.getElementById("resetHeat").addEventListener("click", ()=>{ for(let i=0;i<heatImg.data.length;i+=4){ heatImg.data[i]=0; heatImg.data[i+1]=0; heatImg.data[i+2]=0; } htx.putImageData(heatImg,0,0); });
+document.getElementById("addAnchor").addEventListener("click", ()=> wantAnchor=true );
+document.getElementById("clearAnchors").addEventListener("click", ()=>{ anchors=[]; document.getElementById("ancCount").textContent=0; });
+document.getElementById("addZone").addEventListener("click", ()=>{
+  const z={x:W*0.3,y:H*0.3,w:W*0.3,h:H*0.3,zth:zT,absmin:absMin,id:Date.now()}; zones.push(z);
+});
+document.getElementById("clearZones").addEventListener("click", ()=> zones=[] );
+document.getElementById("calib").addEventListener("click", async ()=>{
+  if(!running){ alert("Inicia cámara o video para calibrar."); return; }
+  const samp=[]; const t0=performance.now();
+  while(performance.now()-t0<2000){
+    await new Promise(r=>setTimeout(r,50));
+    samp.push(lastFrameDiff);
+  }
+  const valid = samp.filter(v=>typeof v==="number" && isFinite(v));
+  if(valid.length){
+    valid.sort((a,b)=>a-b);
+    const p99 = valid[Math.floor(valid.length*0.99)];
+    zT = Math.min(8.0, Math.max(2.5, 3.0 + (p99/20)));
+    UI.zth.value = zT.toFixed(1);
+    outZ.textContent = zT.toFixed(1);
+  }
+});
+document.getElementById("presetPro").addEventListener("click", ()=>{
+  UI.scale.value=2; UI.zth.value=3.8; UI.absmin.value=10; UI.alpha.value=0.04; UI.beta.value=0.08; UI.hdecay.value=0.03; UI.fps.value=30; UI.morph.value=1;
+  sc=2; zT=3.8; absMin=10; alpha=0.04; beta=0.08; hDecay=0.03; targetFPS=30; morphIt=1; syncLabels();
+});
+
+/* ===== Loop ===== */
+const tmp = document.createElement("canvas");
+const tctx = tmp.getContext("2d", { willReadFrequently:true });
+function loop(){
+  if(!running) return;
+  const now=performance.now(); const dt=now-lastProc;
+  if(dt < 1000/targetFPS){ requestAnimationFrame(loop); return; }
+  lastProc=now;
+
+  const tw = Math.floor(W/sc), th = Math.floor(H/sc);
+  tmp.width=tw; tmp.height=th;
+  tctx.drawImage(V, 0,0,W,H, 0,0,tw,th);
+  const img = tctx.getImageData(0,0,tw,th);
+  const gY = toGray(img.data);
+
+  if(!lastYFrame){
+    lastY.set(gY); lastYFrame = gY.slice();
+    drawFrame(); requestAnimationFrame(loop); return;
+  }
+
+  const info = computeMask(gY);
+  decayHeat(); if(useHeat) addHeatFromMask(info.mask);
+
+  anchors.forEach(a=>{
+    const [dx,dy] = anchorVector(gY, lastYFrame, a.x, a.y);
+    a.dx = dx; a.dy = dy;
+  });
+
+  drawFrame();
+  drawHUD(info);
+
+  motionSeries.push({
+    t: now, area: info.areaPct, cx: info.cx, cy: info.cy,
+    anchors: anchors.map(a=>({x:a.x,y:a.y,dx:a.dx,dy:a.dy}))
+  });
+
+  lastYFrame = gY;
+  const fps = (1000/(now-lastStamp)); lastStamp=now; fpsBd.textContent = (isFinite(fps)?fps:0).toFixed(0)+" FPS";
+  requestAnimationFrame(loop);
+}
+
+/* ===== Inicio ===== */
+syncLabels();
+document.getElementById("log").textContent="Debug listo. Usa 'Debug' para mostrar/ocultar.\n";
+if(!secure){ L("No es HTTPS: la cámara puede fallar en algunos navegadores."); }
+if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) listCams();
+</script>
+</body>
+</html>
